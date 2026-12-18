@@ -75,11 +75,28 @@ function compile({ name, source, target, flags, builds, output }) {
     const checkout = join(work, "source");
     fs.mkdirSync(checkout);
     run("git", ["init", "-q"], checkout);
-    run(
-      "git",
-      ["fetch", "-q", "--depth", "1", source.url, source.commit],
-      checkout,
-    );
+    for (let attempt = 1; ; attempt++) {
+      try {
+        run(
+          "git",
+          [
+            "-c",
+            "http.version=HTTP/1.1",
+            "fetch",
+            "-q",
+            "--depth",
+            "1",
+            source.url,
+            source.commit,
+          ],
+          checkout,
+        );
+        break;
+      } catch (err) {
+        if (attempt >= 3) throw err;
+        console.warn(`git fetch failed (attempt ${attempt}/3), retrying...`);
+      }
+    }
     run("git", ["checkout", "-q", "FETCH_HEAD"], checkout);
     for (const [file, extra] of Object.entries(builds)) {
       const dir = join(work, file);
