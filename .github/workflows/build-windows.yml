@@ -68,13 +68,13 @@ jobs:
             vendor/llama/win-x64
           key: native-servers-win-x64-${{ hashFiles('scripts/native-build.js', 'scripts/whisper.js', 'scripts/llama.js', 'app/whisper.js', 'app/on-device.js', 'packaging/servers/**') }}
 
-      - name: Build Whisper, Llama, and Windows standalone packages
+      - name: Build Whisper, Llama, and Windows standalone package
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
           ELECTRON_BUILDER_CACHE: ${{ runner.temp }}/electron-builder-cache
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           electron_config_cache: ${{ runner.temp }}/electron-cache
-        run: npm run dist -- --publish never
+        run: npm run dist -- --win zip --publish never
 
       - name: Verify packaged Whisper and Llama servers
         shell: bash
@@ -82,12 +82,10 @@ jobs:
           npm run test:whisper -- dist/win-unpacked/resources/whisper
           npm run test:llama -- dist/win-unpacked/resources/llama
 
-      - name: Upload Windows standalone artifacts
+      - name: Upload Windows standalone artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: opensky-windows-standalone
-          path: |
-            dist/Opensky-*-win-*.exe
-            dist/Opensky-*-win-*.zip
+          path: dist/Opensky-*-win-*.zip
           if-no-files-found: error
           retention-days: 30
