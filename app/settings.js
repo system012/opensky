@@ -67,7 +67,8 @@ function accessRows() {
         : row(title, detail, tr("On"), "ok"),
     });
   };
-  if (prefs.voice) add(tr("Microphone"), tr("To hear you"), mic, "mic");
+  if (prefs.voice && !prefs.phoneMic)
+    add(tr("Microphone"), tr("To hear you"), mic, "mic");
   if (prefs.platform === "win32") return rows;
   const action = prefs.platform === "linux" ? "help" : "input";
   add(
@@ -337,6 +338,30 @@ const pages = {
     ];
   },
   voice() {
+    const pm = prefs.phoneMicState || {};
+    const phoneStatus = pm.error
+      ? pm.error
+      : pm.streaming
+        ? "iPhone live — streaming continuously"
+        : pm.connected
+          ? "iPhone connected (tap Mic ON on phone)"
+          : pm.url
+            ? `Open ${pm.url} in iPhone Safari`
+            : "Starting Phone Mic server…";
+    const copyBtn =
+      pm.url &&
+      btn("sec", "Copy URL", async (e) => {
+        const button = e.currentTarget;
+        try {
+          await navigator.clipboard.writeText(pm.url);
+          button.textContent = "Copied";
+          setTimeout(() => {
+            button.textContent = "Copy URL";
+          }, 1500);
+        } catch (error) {
+          fail(error);
+        }
+      });
     return [
       toggles(
         tr("Voice"),
@@ -344,6 +369,23 @@ const pages = {
         prefs.voice,
         attempt((on) => set("voice", on)),
       ),
+      prefs.voice &&
+        toggles(
+          "iPhone / Phone microphone",
+          prefs.phoneMic
+            ? "Use iPhone Safari over Wi-Fi as a persistent toggle mic"
+            : "Use this computer’s microphone",
+          prefs.phoneMic,
+          attempt((on) => set("phoneMic", on)),
+        ),
+      prefs.voice &&
+        prefs.phoneMic &&
+        row(
+          pm.url || "Phone Mic",
+          phoneStatus,
+          copyBtn || "",
+          pm.error ? "no" : pm.streaming || pm.connected ? "ok" : undefined,
+        ),
       section("language", tr("Language"), languageName(prefs.language)),
       prefs.voice &&
         toggles(

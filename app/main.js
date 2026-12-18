@@ -85,6 +85,7 @@ const { Presence } = require("./presence");
 const { normalizeBaseUrl } = require("./gateway-url");
 const { Updates } = require("./updates");
 const { permissions, requestMicrophone, OldAccess } = require("./permissions");
+const { PhoneMic } = require("./phone-mic");
 const { compact, BarBounds, onlyRoom } = require("./bar-bounds");
 const {
   Visibility,
@@ -210,6 +211,7 @@ let bar,
   stopActiveWatch;
 // A custom port means someone runs their own speech server.
 let whisper = null;
+let phoneMic = null;
 const packagedPrograms = (name) =>
   app.isPackaged
     ? path.join(process.resourcesPath, name)
@@ -557,9 +559,17 @@ function change(name, value) {
   write(next);
   if (name === "automaticUpdates") updates.schedule(value);
   if (name === "show") applyPresence();
+  if (name === "phoneMic" || name === "voice") syncPhoneMic();
   // These shape a session, so the next request starts a new one.
   if (
-    ["language", "preferences", "speed", "localVoice", "voice"].includes(name)
+    [
+      "language",
+      "preferences",
+      "speed",
+      "localVoice",
+      "voice",
+      "phoneMic",
+    ].includes(name)
   )
     stop();
   refreshSettings();
@@ -611,6 +621,16 @@ function settings() {
     startAtLoginError: loginStatus.error,
     startedAtLogin,
     voice: config.voice !== false,
+    phoneMic: !!config.phoneMic,
+    phoneMicState: phoneMic
+      ? phoneMic.status()
+      : {
+          running: false,
+          url: "",
+          connected: false,
+          streaming: false,
+          error: "",
+        },
     autoListen: listensOnOpen(config, {
       voiceHere: !!whisper,
       direct: hearsDirectly(),
@@ -1907,17 +1927,23 @@ ipcMain.on("hide", () => {
   stop();
   if (!bar.isDestroyed()) bar.hide();
 });
-ipcMain.on("audio", (_, bytes) => {
+function deliverAudio(bytes) {
   if (setup?.trial) return setup.audio(bytes);
   if (!voice) return;
   // While a question is open, nothing said reaches the AI.
   if (reviewing()) answer?.audio(bytes);
   else live?.audio(bytes);
-});
+}
+ipcMain.on("audio", (_, bytes) => deliverAudio(bytes));
 ipcMain.handle("voice", async (event, automatic = false) => {
   if (event.sender !== bar?.webContents) return;
   // Trying the voice in setup uses the same microphone, and nothing else.
   if (setup?.trial) {
+    if (config.phoneMic) {
+      await ensurePhoneMicReady();
+      phoneMic?.setTargetRate(16000);
+      return { capture: false, rate: 16000, phoneMic: true };
+    }
     if (mac) {
       const { trial } = setup;
       const allowed = await requestMicrophone(systemPreferences, null).then(
@@ -1947,7 +1973,8 @@ async function startListening(requested, automatic) {
     throw Error(
       "Opensky can’t turn this language into text on this computer yet. Type instead, or choose another language.",
     );
-  if (mac)
+  if (config.phoneMic) await ensurePhoneMicReady();
+  else if (mac)
     await requestMicrophone(systemPreferences, null).catch((error) => {
       // Opening at login shouldn't greet anyone with a problem.
       if (automatic) return Promise.reject(Error("Cancelled"));
@@ -2008,7 +2035,9 @@ async function startListening(requested, automatic) {
   ui("busy", false);
   presence?.setToolTip(listeningTip());
   watchEscape();
-  return { capture: !compositor, rate: client.rate || 24000 };
+  const rate = client.rate || 24000;
+  if (config.phoneMic) phoneMic?.setTargetRate(rate);
+  return { capture: !compositor, rate, phoneMic: !!config.phoneMic };
 }
 // Prepare the local CLI during typing. No microphone, frames or prompt are sent.
 ipcMain.on("warm", () => {
@@ -2278,7 +2307,44 @@ function windowFor(file, options) {
   win.loadFile(path.join(__dirname, file + ".html"));
   return win;
 }
+function initPhoneMic() {
+  if (phoneMic) return;
+  phoneMic = new PhoneMic({
+    certDir: path.join(app.getPath("userData"), "phone-mic"),
+    onAudio: (block) => deliverAudio(block),
+    onWave: (level) => {
+      if (voice) ui("wave", level);
+    },
+    onStatus: () => refreshSettings(),
+    onToggle: (on) => {
+      if (
+        on &&
+        config.phoneMic &&
+        config.voice !== false &&
+        !voice &&
+        !busy &&
+        configured()
+      ) {
+        if (bar && !bar.isDestroyed() && !bar.isVisible()) show();
+        ui("listen");
+      }
+    },
+  });
+}
+function syncPhoneMic() {
+  if (!phoneMic) return;
+  if (config.phoneMic && config.voice !== false) {
+    phoneMic.start().catch(() => {});
+  } else {
+    phoneMic.stop();
+  }
+}
+async function ensurePhoneMicReady() {
+  initPhoneMic();
+  if (!phoneMic.running) await phoneMic.start();
+}
 function cleanup() {
+  phoneMic?.stop();
   numbers.clear();
   guard.reset();
   epoch++;
@@ -2346,6 +2412,8 @@ else
     useConnectorFolder(path.join(app.getPath("userData"), "connector"));
     // Voice works with every model here. Keep the choice of anyone who made one.
     if (whisper) config = { localVoice: true, ...config };
+    initPhoneMic();
+    syncPhoneMic();
     session.defaultSession.setDisplayMediaRequestHandler((req, callback) => {
       if (waylandOnly || req.frame !== bar.webContents.mainFrame)
         return callback(null);

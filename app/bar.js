@@ -324,6 +324,12 @@ async function startVoice(automatic) {
   if (v !== version || !session) return;
   voice = true;
   show("listening");
+  if (session.phoneMic) {
+    audioReady = true;
+    refresh();
+    if (v === version && session.capture) await capture();
+    return;
+  }
   const mic = await navigator.mediaDevices.getUserMedia({
     audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
   });
@@ -419,7 +425,8 @@ async function listenOnOpen() {
   if (!opened || !settled) return;
   opened = false;
   if (!prefs.onboarded || !prefs.configured || !prefs.autoListen) return;
-  if (!["ready", "test"].includes(prefs.permissions.mic)) return;
+  if (!prefs.phoneMic && !["ready", "test"].includes(prefs.permissions.mic))
+    return;
   if (voice || busy || mode !== "idle" || input.value) return;
   if (!$("settings").hidden || !$("sheet").hidden) return;
   waiting = true;
@@ -588,6 +595,9 @@ sky.on("ui", async (name, data) => {
       break;
     case "listening":
       if (voice) show("listening");
+      break;
+    case "wave":
+      if (voice) wave.set(data);
       break;
     case "answering": {
       clearTimeout(startErrorTimer);

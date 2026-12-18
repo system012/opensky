@@ -8,6 +8,7 @@ const options = {
   voice: flag,
   autoListen: flag,
   localVoice: flag,
+  phoneMic: flag,
   slow: flag,
   shareControls: flag,
   automaticUpdates: flag,

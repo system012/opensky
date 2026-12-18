@@ -1,0 +1,72 @@
+name: Build Windows Standalone
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    name: Windows · Test, Verify & Package
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Check lockfile and install hooks
+        run: node scripts/check-lockfile.js
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Audit dependencies
+        env:
+          npm_config_cache: ${{ runner.temp }}/npm-audit
+          npm_config_maxsockets: "1"
+        run: npm run audit:deps
+
+      - name: Formatting and full unit test suite
+        run: npm run check
+
+      - name: Electron desktop smoke test
+        run: npm run smoke
+
+      - name: Windows signature check tests
+        shell: pwsh
+        run: ./test/verify-windows.ps1
+
+      - name: Build Whisper, Llama, and Windows standalone packages
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npm run dist -- --publish never
+
+      - name: Verify packaged Whisper and Llama servers
+        shell: bash
+        run: |
+          npm run test:whisper -- dist/win-unpacked/resources/whisper
+          npm run test:llama -- dist/win-unpacked/resources/llama
+
+      - name: Upload Windows standalone artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: opensky-windows-standalone
+          path: |
+            dist/Opensky-*-win-*.exe
+            dist/Opensky-*-win-*.zip
+          if-no-files-found: error
+          retention-days: 30
